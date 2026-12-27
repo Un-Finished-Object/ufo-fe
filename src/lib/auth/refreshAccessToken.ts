@@ -11,6 +11,12 @@ type RefreshResponsePayload = {
   error?: unknown;
 };
 
+export type RefreshTransientReasonDetail =
+  | "timeout"
+  | "network_error"
+  | "http_error"
+  | "invalid_payload";
+
 export type AccessTokenRefreshResult =
   | {
       type: "success";
@@ -24,6 +30,7 @@ export type AccessTokenRefreshResult =
   | {
       type: "transient-error";
       status?: number;
+      reasonDetail?: RefreshTransientReasonDetail;
     };
 
 export async function requestAccessTokenRefresh(): Promise<AccessTokenRefreshResult> {
@@ -44,13 +51,21 @@ export async function requestAccessTokenRefresh(): Promise<AccessTokenRefreshRes
     }
 
     if (!response.ok) {
-      return { type: "transient-error", status: response.status };
+      return {
+        type: "transient-error",
+        status: response.status,
+        reasonDetail: "http_error",
+      };
     }
 
     const contentType = response.headers.get("content-type") ?? "";
 
     if (!contentType.includes("application/json")) {
-      return { type: "transient-error", status: 502 };
+      return {
+        type: "transient-error",
+        status: 502,
+        reasonDetail: "invalid_payload",
+      };
     }
 
     const payload = (await response.json()) as RefreshResponsePayload;
@@ -63,12 +78,22 @@ export async function requestAccessTokenRefresh(): Promise<AccessTokenRefreshRes
       !Number.isSafeInteger(expiresInMs) ||
       expiresInMs <= 0
     ) {
-      return { type: "transient-error", status: 502 };
+      return {
+        type: "transient-error",
+        status: 502,
+        reasonDetail: "invalid_payload",
+      };
     }
 
     return { type: "success", token, expiresInMs };
-  } catch {
-    return { type: "transient-error" };
+  } catch (error) {
+    const isTimeout =
+      controller.signal.aborted ||
+      (error instanceof Error && error.name === "AbortError");
+    return {
+      type: "transient-error",
+      reasonDetail: isTimeout ? "timeout" : "network_error",
+    };
   } finally {
     clearTimeout(timeoutId);
   }

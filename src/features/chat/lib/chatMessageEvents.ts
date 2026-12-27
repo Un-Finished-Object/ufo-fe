@@ -7,6 +7,7 @@ import {
 } from "@/features/chat/hooks/useChatMessagesQuery";
 import { updateChatRoomCaches } from "@/features/chat/lib/chatRoomCache";
 import type { ChatMessage } from "@/features/chat/types";
+import { recordStompMessageEcho } from "@/lib/monitoring";
 
 type MessageCreatedPayload = {
   messageId?: number | null;
@@ -86,6 +87,10 @@ export function applyIncomingChatMessage(
   roomId: string,
   nextMessage: ChatMessage,
 ) {
+  if (nextMessage.clientMessageId) {
+    recordStompMessageEcho(nextMessage.clientMessageId);
+  }
+
   queryClient.setQueryData<ChatMessagesInfiniteData>(chatMessagesQueryKey(roomId), (previousData) =>
     upsertIncomingChatMessageInData(previousData, nextMessage),
   );
