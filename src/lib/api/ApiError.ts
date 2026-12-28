@@ -1,3 +1,5 @@
+import { monitoring } from "@/lib/monitoring";
+
 type ApiErrorResponseBody = {
   data?: unknown;
   error?: {
@@ -109,14 +111,34 @@ export function throwApiPayloadError(
   fallbackMessage: string,
   status = 200,
 ): never {
-  throw createApiError(error, {
+  const apiError = createApiError(error, {
     status,
     fallbackMessage,
   });
+
+  if (status < 500 && apiError.status >= 500 && apiError.status <= 599) {
+    monitoring.recordHttpAnomaly({
+      kind: "payload_5xx",
+      status: apiError.status,
+      code: apiError.code,
+      message: apiError.message,
+    });
+  }
+
+  throw apiError;
 }
 
 export function createInvalidApiResponseError(fallbackMessage: string) {
-  return new ApiError(fallbackMessage, 502, "INVALID_RESPONSE");
+  const error = new ApiError(fallbackMessage, 502, "INVALID_RESPONSE");
+
+  monitoring.recordHttpAnomaly({
+    kind: "invalid_response",
+    status: 502,
+    code: "INVALID_RESPONSE",
+    message: error.message,
+  });
+
+  return error;
 }
 
 export function isApiError(error: unknown, status?: number): error is ApiError {
