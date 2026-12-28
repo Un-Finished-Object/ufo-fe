@@ -73,6 +73,10 @@ function getFallbackUrl(request: NextRequest) {
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  if (pathname === "/api/monitoring") {
+    return NextResponse.next();
+  }
+
   if (
     pathname === REFRESH_TOKEN_PATH &&
     !request.cookies.has(REFRESH_TOKEN_COOKIE)
@@ -117,6 +121,6 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon\\.ico|fonts/|images/|icons/).*)",
+    "/((?!api/monitoring|_next/static|_next/image|favicon\\.ico|fonts/|images/|icons/).*)",
   ],
 };

@@ -11,6 +11,11 @@ import {
 } from "@/features/chat/hooks/useChatMessagesQuery";
 import { sendChatMessage } from "@/features/chat/services/sendChatMessage";
 import type { ChatMessage } from "@/features/chat/types";
+import {
+  recordStompMessageEchoTimeout,
+  recordStompMessagePublishFailed,
+  trackStompMessageSent,
+} from "@/lib/monitoring";
 
 type UseSendChatMessageParams = {
   roomId: string;
@@ -142,8 +147,19 @@ export function useSendChatMessage({
 
     unconfirmedClientMessageIds.forEach((clientMessageId) => {
       if (isClientMessageConfirmed(clientMessageId)) {
+        recordStompMessageEchoTimeout(
+          clientMessageId,
+          "recovered_by_http",
+          MESSAGE_CONFIRMATION_TIMEOUT_MS,
+        );
         return;
       }
+
+      recordStompMessageEchoTimeout(
+        clientMessageId,
+        "marked_failed",
+        MESSAGE_CONFIRMATION_TIMEOUT_MS,
+      );
 
       queryClient.setQueryData<ChatMessagesInfiniteData>(
         chatMessagesQueryKey(roomId),
@@ -210,7 +226,9 @@ export function useSendChatMessage({
 
       return { clientMessageId };
     },
-    onError: (_error, _variables, context) => {
+    onError: (error, _variables, context) => {
+      recordStompMessagePublishFailed(error.message || error.name);
+
       if (!context) {
         return;
       }
@@ -220,6 +238,7 @@ export function useSendChatMessage({
       );
     },
     onSuccess: (_data, variables) => {
+      trackStompMessageSent(variables.clientMessageId);
       scheduleConfirmationRecovery(variables.clientMessageId);
     },
   });

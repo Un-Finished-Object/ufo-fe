@@ -4,6 +4,15 @@ import {
   ensureFreshAccessToken,
   isAccessTokenRefreshDue,
 } from "@/lib/auth/refreshCoordinator";
+import {
+  isStompIntentionalClose,
+  markStompConnectStart,
+  markStompConnectSuccess,
+  recordStompDisconnected,
+  recordStompErrorFrame,
+  setStompIntentionalClose,
+  type StompConnectKind,
+} from "@/lib/monitoring";
 
 const DEFAULT_RECONNECT_DELAY = 5000;
 const DEFAULT_HEARTBEAT_INCOMING = 4000;
@@ -36,6 +45,9 @@ export type CreateStompClientOptions = StompLifecycleHandlers & {
 
 let stompClient: Client | null = null;
 let stompClientOptions: CreateStompClientOptions | null = null;
+let hasConnectedOnce = false;
+let reconnectRetryCount = 0;
+let pendingConnectKind: StompConnectKind = "initial";
 const stompConnectListeners = new Set<StompConnectListener>();
 
 function getBrokerURL(override?: string) {
@@ -111,6 +123,11 @@ function buildDebugLogger(debug?: StompConfig["debug"]) {
 
 function attachLifecycleHandlers(client: Client, options: CreateStompClientOptions) {
   client.onConnect = (frame) => {
+    hasConnectedOnce = true;
+    reconnectRetryCount = 0;
+    pendingConnectKind = "reconnect";
+    markStompConnectSuccess();
+
     stompConnectListeners.forEach((listener) => {
       listener(frame, client);
     });
@@ -119,12 +136,26 @@ function attachLifecycleHandlers(client: Client, options: CreateStompClientOptio
   };
 
   client.onStompError = (frame) => {
+    recordStompErrorFrame(frame.headers.message);
     console.error("Broker reported error:", frame.headers.message ?? "Unknown STOMP error");
     console.error("Additional details:", frame.body);
     options.onStompError?.(frame, client);
   };
 
   client.onWebSocketClose = (event) => {
+    const wasIntentional = isStompIntentionalClose();
+    recordStompDisconnected({
+      closeCode: event.code,
+      wasClean: event.wasClean,
+      hadPriorConnection: hasConnectedOnce,
+      retryCount: reconnectRetryCount,
+    });
+
+    if (!wasIntentional) {
+      pendingConnectKind = "reconnect";
+      reconnectRetryCount += 1;
+    }
+
     options.onWebSocketClose?.(event, client);
   };
 }
@@ -138,6 +169,7 @@ export function createStompClient(options: CreateStompClientOptions = {}) {
     heartbeatIncoming: options.heartbeatIncoming ?? DEFAULT_HEARTBEAT_INCOMING,
     heartbeatOutgoing: options.heartbeatOutgoing ?? DEFAULT_HEARTBEAT_OUTGOING,
     beforeConnect: async () => {
+      markStompConnectStart(pendingConnectKind, reconnectRetryCount);
       options.onBeforeConnect?.(client);
       client.connectHeaders = await resolveConnectHeaders(options);
     },
@@ -165,6 +197,7 @@ export function configureStompClient(options: CreateStompClientOptions = {}) {
     heartbeatOutgoing: options.heartbeatOutgoing ?? DEFAULT_HEARTBEAT_OUTGOING,
     beforeConnect: async () => {
       if (stompClient) {
+        markStompConnectStart(pendingConnectKind, reconnectRetryCount);
         options.onBeforeConnect?.(stompClient);
         stompClient.connectHeaders = await resolveConnectHeaders(options);
       }
@@ -204,13 +237,20 @@ export async function restartStompClient(
   const client = stompClient;
 
   if (client.active) {
-    await client.deactivate();
+    setStompIntentionalClose(true);
+    try {
+      await client.deactivate();
+    } finally {
+      setStompIntentionalClose(false);
+    }
   }
 
   if (stompClient !== client || !shouldReactivate()) {
     return client;
   }
 
+  pendingConnectKind = "token_restart";
+  reconnectRetryCount = 0;
   client.activate();
   return client;
 }
@@ -224,9 +264,17 @@ export async function deactivateStompClient() {
 
   stompClient = null;
   stompClientOptions = null;
+  hasConnectedOnce = false;
+  reconnectRetryCount = 0;
+  pendingConnectKind = "initial";
 
   if (client.active) {
-    await client.deactivate();
+    setStompIntentionalClose(true);
+    try {
+      await client.deactivate();
+    } finally {
+      setStompIntentionalClose(false);
+    }
   }
 }
 

@@ -2,6 +2,7 @@
 
 import { QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import MonitoringProvider from "@/components/providers/MonitoringProvider";
 import { useAccessToken } from "@/features/auth/hooks/useAccessToken";
 import { useAccessTokenRefresh } from "@/features/auth/hooks/useAccessTokenRefresh";
 import { useAuthState } from "@/features/auth/hooks/useAuthState";
@@ -140,6 +141,7 @@ export default function Providers({ children }: ProvidersProps) {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <MonitoringProvider />
       <AuthRefreshManager />
       <WebSocketConnectionManager />
       {!isMockMode() && <ChatRealtimeManager />}

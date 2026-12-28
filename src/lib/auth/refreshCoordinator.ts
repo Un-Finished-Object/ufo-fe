@@ -4,6 +4,7 @@ import {
   invalidateAccessTokenSession,
 } from "@/lib/auth/accessToken";
 import { requestAccessTokenRefresh } from "@/lib/auth/refreshAccessToken";
+import { monitoring } from "@/lib/monitoring";
 
 const MIN_REFRESH_INTERVAL_MS = 30 * 1000;
 const INITIAL_RETRY_DELAY_MS = 30 * 1000;
@@ -159,12 +160,30 @@ export async function ensureFreshAccessToken({
 
     if (result.type === "unauthorized") {
       invalidateAccessTokenSession({ expectedGeneration: generation });
+      const hadActiveSession =
+        snapshot.token !== null || snapshot.refreshEligibility === "available";
+      if (hadActiveSession || reason === "login") {
+        monitoring.recordAuthAnomaly({
+          kind: "session_expired_unexpectedly",
+          reason,
+          status: result.status,
+        });
+      }
       return { type: "unauthorized" };
     }
 
     failureCount += 1;
     const retryAfterMs = getRetryDelayMs();
     nextAttemptAt = Date.now() + retryAfterMs;
+
+    monitoring.recordAuthAnomaly({
+      kind: "refresh_transient_backoff",
+      reason,
+      failureCount,
+      retryAfterMs,
+      status: result.status,
+      reasonDetail: result.reasonDetail,
+    });
 
     return { type: "transient-error", retryAfterMs };
   })();
